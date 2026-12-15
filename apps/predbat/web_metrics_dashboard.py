@@ -48,6 +48,7 @@ html.dark-mode {
 .md-card .md-label { font-size: 0.75rem; color: var(--md-muted); text-transform: uppercase; letter-spacing: 0.05em; }
 .md-card .md-value { font-size: 1.6rem; font-weight: 700; margin-top: 0.25rem; }
 .md-card .md-sub   { font-size: 0.8rem;  color: var(--md-muted); margin-top: 0.15rem; }
+.md-period-title { font-size: 0.95rem; font-weight: 600; margin: 0.75rem 0 0.5rem; }
 .md-status-ok   { color: var(--md-green); }
 .md-status-warn { color: var(--md-amber); }
 .md-status-err  { color: var(--md-red);   }
@@ -122,7 +123,12 @@ def get_metrics_dashboard_body(data_json):
 <!-- Section 4: Cost & Savings -->
 <section>
   <h2>Cost &amp; Savings</h2>
+  <div class="md-period-title">Today</div>
   <div class="md-card-grid" id="mdCostCards"></div>
+  <div class="md-period-title">Current Month</div>
+  <div class="md-card-grid" id="mdCostCurrentMonthCards"></div>
+  <div class="md-period-title">Previous Month</div>
+  <div class="md-card-grid" id="mdCostPreviousMonthCards"></div>
 </section>
 
 <!-- Section 5: API & Solar -->
@@ -225,6 +231,31 @@ function mdRenderCost(d) {
       + '<div class="md-value ' + c.cls + '">' + c.value + '</div></div>';
   });
   document.getElementById('mdCostCards').innerHTML = h;
+
+  function periodCards(period) {
+    function value(key) {
+      return period && period[key + '_available'] ? mdMoney(curr, period[key]) : curr + '\u2014';
+    }
+    return [
+      {label:'Cost',                  value: value('cost'),           cls: mdCostClass(period && period.cost)},
+      {label:'Savings (PV+Bat)',      value: value('savings_pvbat'),  cls: mdSavingClass(period && period.savings_pvbat)},
+      {label:'Savings (PredBat)',     value: value('savings_predbat'), cls: mdSavingClass(period && period.savings_predbat)},
+      {label:'Cost (Actual)',         value: value('actual_cost'),    cls: mdCostClass(period && period.actual_cost)},
+    ];
+  }
+
+  function renderPeriod(container, period) {
+    var h = '';
+    periodCards(period).forEach(function (c) {
+      h += '<div class="md-card"><div class="md-label">' + c.label + '</div>'
+        + '<div class="md-value ' + c.cls + '">' + c.value + '</div></div>';
+    });
+    document.getElementById(container).innerHTML = h;
+  }
+
+  var monthly = d.cost_savings_monthly || {};
+  renderPeriod('mdCostCurrentMonthCards', monthly.current);
+  renderPeriod('mdCostPreviousMonthCards', monthly.previous);
 }
 
 function mdInitSOCChart(d) {

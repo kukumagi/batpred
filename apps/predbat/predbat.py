@@ -776,6 +776,8 @@ class PredBat(hass.Hass, Octopus, Energidataservice, Stromligning, Fetch, Plan, 
         self.savings_today_pvbat = 0.0
         self.savings_today_actual = 0.0
         self.savings_last_updated = None
+        self.monthly_metrics_cache_date = None
+        self.monthly_metrics_cache = {}
         self.history_days_built_for = None
         self.history_days_billing_mark = None
         self.history_days_retry_at = None
@@ -972,6 +974,7 @@ class PredBat(hass.Hass, Octopus, Energidataservice, Stromligning, Fetch, Plan, 
         m.savings_today_pvbat.set(self.savings_today_pvbat)
         m.savings_today_actual.set(self.savings_today_actual)
         m.savings_today_predbat.set(self.savings_today_predbat)
+        m.cost_savings_monthly = self.calculate_monthly_cost_savings()
 
         # Config validity
         m.config_valid.set(0 if self.arg_errors else 1)
@@ -994,6 +997,101 @@ class PredBat(hass.Hass, Octopus, Energidataservice, Stromligning, Fetch, Plan, 
         m.control_failures_24h.set(len(self.control_monitor.recent_events(time.time())))
         m.control_failures_total.set(self.control_monitor.total)
         m.control_failures_events = self.control_monitor.newest_events(20)
+
+    def calculate_monthly_cost_savings(self):
+        """Return current and previous calendar-month cost and savings totals."""
+        today = self.now_utc.astimezone(self.local_tz).date()
+        if self.monthly_metrics_cache_date != today:
+            try:
+                cost_data = self.history_minute_data(".cost_today", 62) or {}
+                savings_pvbat = self.monthly_savings_history(".savings_yesterday_pvbat", 62)
+                savings_predbat = self.monthly_savings_history(".savings_yesterday_predbat", 62)
+                actual_cost = self.monthly_savings_history(".cost_yesterday", 62)
+            except (KeyError, TypeError, ValueError, IndexError, AttributeError, ZeroDivisionError) as error:
+                self.log("Warn: Metrics: could not calculate monthly cost and savings: {}".format(error))
+                cost_data = {}
+                savings_pvbat = {}
+                savings_predbat = {}
+                actual_cost = {}
+
+            current_start = today.replace(day=1)
+            previous_end = current_start
+            previous_start = (previous_end - timedelta(days=1)).replace(day=1)
+
+            def period_totals(start, end, include_today):
+                """Sum completed days in one calendar month."""
+                cost = 0.0
+                cost_available = False
+                savings_pvbat_total = 0.0
+                savings_pvbat_available = False
+                savings_predbat_total = 0.0
+                savings_predbat_available = False
+                actual_total = 0.0
+                actual_available = False
+                day = start
+                stop = today if include_today else end
+                while day < stop:
+                    next_midnight = self.local_midnight_utc(day + timedelta(days=1))
+                    minute = int((self.now_utc - next_midnight).total_seconds() // 60) + 1
+                    if minute >= 0 and minute in cost_data:
+                        cost += cost_data[minute]
+                        cost_available = True
+                    if day in savings_pvbat:
+                        savings_pvbat_total += savings_pvbat[day]
+                        savings_pvbat_available = True
+                    if day in savings_predbat:
+                        savings_predbat_total += savings_predbat[day]
+                        savings_predbat_available = True
+                    if day in actual_cost:
+                        actual_total += actual_cost[day]
+                        actual_available = True
+                    day += timedelta(days=1)
+                return {
+                    "cost": cost,
+                    "cost_available": cost_available,
+                    "savings_pvbat": savings_pvbat_total,
+                    "savings_pvbat_available": savings_pvbat_available,
+                    "savings_predbat": savings_predbat_total,
+                    "savings_predbat_available": savings_predbat_available,
+                    "actual_cost": actual_total,
+                    "actual_cost_available": actual_available,
+                }
+
+            self.monthly_metrics_cache = {
+                "current": period_totals(current_start, today, include_today=False),
+                "previous": period_totals(previous_start, previous_end, include_today=False),
+            }
+            self.monthly_metrics_cache_date = today
+
+        current = dict(self.monthly_metrics_cache["current"])
+        current["cost"] += self.cost_today_sofar
+        current["cost_available"] = True
+        current["actual_cost"] += self.cost_today_sofar
+        current["actual_cost_available"] = True
+        return {
+            "current": current,
+            "previous": dict(self.monthly_metrics_cache["previous"]),
+        }
+
+    def monthly_savings_history(self, suffix, days):
+        """Return a daily savings/cost history keyed by the day its value describes."""
+        history = self.get_history_wrapper(entity_id=self.prefix + suffix, days=days, required=False)
+        if not history or not history[0]:
+            return {}
+        latest = {}
+        for record in history[0]:
+            try:
+                updated = datetime.fromisoformat(str(record.get("last_updated")).replace("Z", "+00:00"))
+                value = float(record.get("state"))
+            except (TypeError, ValueError):
+                continue
+            if updated.tzinfo is None:
+                updated = updated.replace(tzinfo=self.local_tz)
+            publication_day = updated.astimezone(self.local_tz).date()
+            day = publication_day - timedelta(days=1)
+            if day not in latest or updated > latest[day][0]:
+                latest[day] = (updated, value)
+        return {day: value for day, (_, value) in latest.items()}
 
     def publish_control_failures(self, now):
         """
