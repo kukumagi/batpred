@@ -10,7 +10,7 @@
 
 """Tests for the Metrics Dashboard current/previous month cost summaries."""
 
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 
 from predbat_metrics import metrics
 from web_metrics_dashboard import get_metrics_dashboard_body
@@ -35,41 +35,34 @@ def test_metrics_dashboard_monthly_cost_savings(my_predbat):
     my_predbat.monthly_metrics_cache_date = None
     my_predbat.monthly_metrics_cache = {}
 
-    cost_data = {}
-    for day, value in ((1, 10.0), (14, 20.0), (30, 40.0)):
-        day_date = datetime(2026, 12 if day < 30 else 11, day, tzinfo=timezone.utc)
-        next_midnight = day_date + timedelta(days=1)
-        minute = int((now_utc - next_midnight).total_seconds() // 60) + 1
-        cost_data[minute] = value
-
     histories = {
-        my_predbat.prefix + ".savings_yesterday_pvbat": [
+        my_predbat.prefix
+        + ".savings_yesterday_pvbat": [
             _history_record(datetime(2026, 12, 15, 0, 5, tzinfo=timezone.utc), 50.0),
             _history_record(datetime(2026, 12, 1, 0, 5, tzinfo=timezone.utc), 70.0),
         ],
-        my_predbat.prefix + ".savings_yesterday_predbat": [
+        my_predbat.prefix
+        + ".savings_yesterday_predbat": [
             _history_record(datetime(2026, 12, 15, 0, 5, tzinfo=timezone.utc), 60.0),
             _history_record(datetime(2026, 12, 1, 0, 5, tzinfo=timezone.utc), 80.0),
         ],
-        my_predbat.prefix + ".cost_yesterday": [
+        my_predbat.prefix
+        + ".cost_yesterday": [
             _history_record(datetime(2026, 12, 15, 0, 5, tzinfo=timezone.utc), 20.0),
             _history_record(datetime(2026, 12, 1, 0, 5, tzinfo=timezone.utc), 40.0),
         ],
     }
 
     saved_history = my_predbat.get_history_wrapper
-    saved_minute_data = my_predbat.history_minute_data
     try:
-        my_predbat.history_minute_data = lambda suffix, days: cost_data
         my_predbat.get_history_wrapper = lambda entity_id, **kwargs: [histories[entity_id]] if entity_id in histories else None
         monthly = my_predbat.calculate_monthly_cost_savings()
         my_predbat._emit_snapshot_metrics()
     finally:
         my_predbat.get_history_wrapper = saved_history
-        my_predbat.history_minute_data = saved_minute_data
 
     assert monthly["current"] == {
-        "cost": 60.0,
+        "cost": 50.0,
         "cost_available": True,
         "savings_pvbat": 50.0,
         "savings_pvbat_available": True,

@@ -1003,13 +1003,11 @@ class PredBat(hass.Hass, Octopus, Energidataservice, Stromligning, Fetch, Plan, 
         today = self.now_utc.astimezone(self.local_tz).date()
         if self.monthly_metrics_cache_date != today:
             try:
-                cost_data = self.history_minute_data(".cost_today", 62) or {}
                 savings_pvbat = self.monthly_savings_history(".savings_yesterday_pvbat", 62)
                 savings_predbat = self.monthly_savings_history(".savings_yesterday_predbat", 62)
                 actual_cost = self.monthly_savings_history(".cost_yesterday", 62)
             except (KeyError, TypeError, ValueError, IndexError, AttributeError, ZeroDivisionError) as error:
                 self.log("Warn: Metrics: could not calculate monthly cost and savings: {}".format(error))
-                cost_data = {}
                 savings_pvbat = {}
                 savings_predbat = {}
                 actual_cost = {}
@@ -1031,11 +1029,6 @@ class PredBat(hass.Hass, Octopus, Energidataservice, Stromligning, Fetch, Plan, 
                 day = start
                 stop = today if include_today else end
                 while day < stop:
-                    next_midnight = self.local_midnight_utc(day + timedelta(days=1))
-                    minute = int((self.now_utc - next_midnight).total_seconds() // 60) + 1
-                    if minute >= 0 and minute in cost_data:
-                        cost += cost_data[minute]
-                        cost_available = True
                     if day in savings_pvbat:
                         savings_pvbat_total += savings_pvbat[day]
                         savings_pvbat_available = True
@@ -1045,6 +1038,8 @@ class PredBat(hass.Hass, Octopus, Energidataservice, Stromligning, Fetch, Plan, 
                     if day in actual_cost:
                         actual_total += actual_cost[day]
                         actual_available = True
+                        cost += actual_cost[day]
+                        cost_available = True
                     day += timedelta(days=1)
                 return {
                     "cost": cost,
